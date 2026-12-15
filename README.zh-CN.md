@@ -116,7 +116,7 @@ cd codex-overload-relay
 bash scripts/install-mac.sh
 ```
 
-它把中继注册成**用户级 LaunchAgent**（`~/Library/LaunchAgents/com.codex-overload-fix.relay.plist`），不需要管理员权限。这里既没有看门狗脚本，也没有窗口要藏：`launchd` 靠 `KeepAlive` 自己重启进程，所以下面那一整套 `wscript` / `SW_HIDE` 的机制在 macOS 上根本不存在。
+它把中继注册成**用户级 LaunchAgent**（`~/Library/LaunchAgents/com.codex-overload-fix.relay.plist`），并把 `relay/relay.py` 复制到 `~/Library/Application Support/codex-overload-fix/relay.py` 运行——这样即使你把代码克隆或解压在 `~/Documents`、`~/Downloads` 或 `~/Desktop` 下，也不会被 macOS 的 TCC 隐私权限拦截报 `Operation not permitted`。不需要管理员权限，也没有看门狗或黑窗；重装若启动校验失败，还会自动回滚恢复旧的 LaunchAgent。
 
 然后它会把 Codex 指到中继上，只改 `config.toml` 里属于本项目的两处，并备份原文件；`uninstall-mac.sh` 会逐字节恢复。
 
@@ -276,7 +276,7 @@ python3 relay/relay.py --port 8787 --log relay.log --max-attempts 30 --backoff-b
 
 安装 Skill 只会提供指令和运行文件，不会自动启动服务或修改配置。执行需要本地 Agent、Python 3.9+ 和安装授权。其他 Agent 可以帮助配置 Codex，但加载此 Skill 不会改变其他 Agent 自身的模型请求路径；纯云端聊天无法在你的电脑上安装服务。
 
-源码入口：[SKILL.md](skills/codex-overload-fix/SKILL.md)。分发时请使用完整 ZIP，不要只复制 SKILL.md。中继依赖安装位置，移动或删除 Skill 前请先卸载中继。打包命令：`python3 tools/make_skill_release.py v1.7.1 --out codex-overload-relay-skill-1.7.1.zip`（也可用 `HEAD`）。客户端发现规则请参照[官方 Skill 文档](https://developers.openai.com/codex/skills)。
+源码入口：[SKILL.md](skills/codex-overload-fix/SKILL.md)。分发时请使用完整 ZIP，不要只复制 SKILL.md。中继依赖安装位置，移动或删除 Skill 前请先卸载中继。打包命令：`python3 tools/make_skill_release.py v1.7.2 --out codex-overload-relay-skill-1.7.2.zip`（也可用 `HEAD`）。客户端发现规则请参照[官方 Skill 文档](https://developers.openai.com/codex/skills)。
 
 <br>
 

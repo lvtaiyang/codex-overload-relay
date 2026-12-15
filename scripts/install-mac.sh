@@ -87,9 +87,19 @@ ok "Python $("$PYTHON_PATH" -c 'import sys; print("%d.%d" % sys.version_info[:2]
 
 LOG_PATH="$STATE_DIR/relay.log"
 OUT_PATH="$STATE_DIR/relay.out"   # launchd's stdout/stderr, kept apart from the relay's own log
+# Stage a copy of relay.py inside STATE_DIR (~/Library/Application Support/...)
+# so macOS TCC never blocks launchd from reading clones or unzipped releases
+# located under ~/Documents, ~/Desktop, or ~/Downloads.
+RUNTIME_RELAY="$STATE_DIR/relay.py"
+
+case "$STATE_DIR" in
+    "$HOME/Documents"|"$HOME/Documents/"*|"$HOME/Desktop"|"$HOME/Desktop/"*|"$HOME/Downloads"|"$HOME/Downloads/"*)
+        warn "state-dir is under a macOS TCC-protected folder ($STATE_DIR); launchd may fail with Operation not permitted"
+        ;;
+esac
 
 relay_ready() {
-    "$PYTHON_PATH" "$IDENTITY_PY" check --identity-file "$IDENTITY_FILE" --port "$PORT" >/dev/null 2>&1
+    "$PYTHON_PATH" "$IDENTITY_PY" check --identity-file "$IDENTITY_FILE" --port "$PORT" --relay "$RELAY" >/dev/null 2>&1
 }
 port_open() {
     "$PYTHON_PATH" - "$PORT" <<'PY' >/dev/null 2>&1
@@ -103,7 +113,7 @@ PY
 }
 
 emit_plist() {
-    LABEL="$LABEL" PY_PATH="$PYTHON_PATH" RELAY="$RELAY" PORT="$PORT" \
+    LABEL="$LABEL" PY_PATH="$PYTHON_PATH" RELAY="$RUNTIME_RELAY" PORT="$PORT" \
         LOG_PATH="$LOG_PATH" OUT_PATH="$OUT_PATH" STATE_DIR="$STATE_DIR" \
         PROXY="$PROXY" RETRY_AFTER_CAP="$RETRY_AFTER_CAP" \
         "$PYTHON_PATH" - <<'PY'
@@ -134,7 +144,8 @@ PY
 # ---------------------------------------------------------------- dry run
 if [ "$DRY_RUN" -eq 1 ]; then
     say "port:      $PORT"
-    say "relay:     $RELAY"
+    say "source:    $RELAY"
+    say "relay:     $RUNTIME_RELAY"
     say "log:       $LOG_PATH"
     say "plist:     $PLIST_PATH"
     say "label:     $LABEL"
@@ -177,7 +188,44 @@ if port_open && ! relay_ready; then
     die "port $PORT is occupied by an unverified or older relay; stop it or choose another port (config.toml unchanged)"
 fi
 
-# ---------------------------------------------------------------- write plist
+# ---------------------------------------------------------------- stage & write plist
+PREV_PLIST=""
+PREV_RELAY=""
+cleanup_backups() {
+    if [ -n "$PREV_PLIST" ]; then rm -f "$PREV_PLIST"; fi
+    if [ -n "$PREV_RELAY" ]; then rm -f "$PREV_RELAY"; fi
+    return 0
+}
+trap cleanup_backups EXIT
+
+if [ -f "$PLIST_PATH" ]; then
+    PREV_PLIST="$(mktemp)"
+    cp "$PLIST_PATH" "$PREV_PLIST"
+fi
+if [ -f "$RUNTIME_RELAY" ]; then
+    PREV_RELAY="$(mktemp)"
+    cp "$RUNTIME_RELAY" "$PREV_RELAY"
+fi
+
+restore_previous_agent() {
+    [ -n "$PREV_PLIST" ] && [ -f "$PREV_PLIST" ] || return 0
+    warn "restoring previous LaunchAgent so Codex is not left without a relay..."
+    if [ -n "$PREV_RELAY" ] && [ -f "$PREV_RELAY" ]; then
+        cp "$PREV_RELAY" "$RUNTIME_RELAY" 2>/dev/null || true
+    fi
+    cp "$PREV_PLIST" "$PLIST_PATH" 2>/dev/null || true
+    launchctl bootout "gui/$UID/$LABEL" >/dev/null 2>&1 || true
+    launchctl bootstrap "gui/$UID" "$PLIST_PATH" >/dev/null 2>&1 \
+        || launchctl load -w "$PLIST_PATH" >/dev/null 2>&1 || true
+}
+
+cp "$RELAY" "$RUNTIME_RELAY.tmp"
+if command -v xattr >/dev/null 2>&1; then
+    xattr -d com.apple.quarantine "$RUNTIME_RELAY.tmp" >/dev/null 2>&1 || true
+fi
+mv "$RUNTIME_RELAY.tmp" "$RUNTIME_RELAY"
+ok "relay      $RUNTIME_RELAY"
+
 emit_plist > "$PLIST_PATH"
 ok "plist      $PLIST_PATH"
 
@@ -188,7 +236,10 @@ if [ "$NO_AUTOSTART" -eq 0 ]; then
         ok "launchctl bootstrap gui/$UID"
     else
         warn "launchctl bootstrap failed, trying the legacy loader"
-        launchctl load -w "$PLIST_PATH" || die "could not load $PLIST_PATH"
+        if ! launchctl load -w "$PLIST_PATH"; then
+            restore_previous_agent
+            die "could not load $PLIST_PATH"
+        fi
         ok "launchctl load -w"
     fi
 
@@ -204,8 +255,10 @@ if [ "$NO_AUTOSTART" -eq 0 ]; then
         sleep 0.25
     done
     if [ "$i" -ge 120 ]; then
-        warn "not listening after 30s - check $LOG_PATH"
+        warn "not listening after 30s - check $LOG_PATH and $OUT_PATH"
+        [ -f "$OUT_PATH" ] && tail -n 5 "$OUT_PATH" >&2 || true
         launchctl print "gui/$UID/$LABEL" 2>/dev/null | sed -n '1,5p' >&2 || true
+        restore_previous_agent
         die "relay could not be verified; config.toml was not changed"
     fi
 else
@@ -246,9 +299,11 @@ fi
 
 cat <<EOF
 
+Relay:   $RUNTIME_RELAY
 Log:     $LOG_PATH
 Stop:    bash scripts/uninstall-mac.sh
 
-If you move or delete this folder, re-run the installer; launchd points at the
-absolute path of relay/relay.py.
+relay.py was copied into $STATE_DIR so launchd is unaffected by macOS
+Documents/Downloads/Desktop permissions or moving this download folder.
+Re-run this installer after upgrading to refresh the installed copy.
 EOF

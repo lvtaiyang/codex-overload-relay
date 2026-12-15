@@ -116,7 +116,7 @@ cd codex-overload-relay
 bash scripts/install-mac.sh
 ```
 
-It registers the relay as a per-user **LaunchAgent** (`~/Library/LaunchAgents/com.codex-overload-fix.relay.plist`). No admin rights. There is no watchdog script and no window to hide: `launchd` restarts the process itself via `KeepAlive`, so the whole `wscript`/`SW_HIDE` apparatus below does not exist on this platform.
+It registers the relay as a per-user **LaunchAgent** (`~/Library/LaunchAgents/com.codex-overload-fix.relay.plist`) and copies `relay/relay.py` into `~/Library/Application Support/codex-overload-fix/relay.py` so macOS TCC permissions never block `launchd` when the repo or ZIP is under `~/Documents`, `~/Downloads`, or `~/Desktop`. No admin rights, no watchdog script, and no window to hide: `launchd` restarts the process itself via `KeepAlive`, and if a reinstall fails readiness verification, the installer restores the previous LaunchAgent automatically.
 
 It then points Codex at the relay, editing only this project's two entries in `config.toml` and backing up the original. `uninstall-mac.sh` restores it byte for byte.
 
@@ -276,7 +276,7 @@ Download a release Skill bundle from [Releases](https://github.com/lvtaiyang/cod
 
 Installing the Skill makes instructions and runtime files available; it does not start a service or modify Codex configuration. Execution requires a local agent, Python 3.9+, and authorization to install. Other agents can help configure Codex; loading this Skill does not reroute their own model traffic. A cloud-only chat cannot install a service on your computer.
 
-Source: [SKILL.md](skills/codex-overload-fix/SKILL.md). Distribute the complete ZIP, not SKILL.md alone. Keep its installed location stable while the relay uses it; uninstall the relay before moving or deleting the Skill. Build with `python3 tools/make_skill_release.py v1.7.1 --out codex-overload-relay-skill-1.7.1.zip` (or `HEAD`). See the [official Skill documentation](https://developers.openai.com/codex/skills) for client-specific discovery rules.
+Source: [SKILL.md](skills/codex-overload-fix/SKILL.md). Distribute the complete ZIP, not SKILL.md alone. Keep its installed location stable while the relay uses it; uninstall the relay before moving or deleting the Skill. Build with `python3 tools/make_skill_release.py v1.7.2 --out codex-overload-relay-skill-1.7.2.zip` (or `HEAD`). See the [official Skill documentation](https://developers.openai.com/codex/skills) for client-specific discovery rules.
 
 <br>
 

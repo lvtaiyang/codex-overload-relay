@@ -653,6 +653,34 @@ class UnixInstallerTests(unittest.TestCase):
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
                 self.assertNotEqual(0, bad.returncode, bad.stdout)
 
+    def test_mac_installer_stages_relay_into_state_dir_for_tcc_safety(self):
+        import plistlib
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            state_dir = home / 'state-dir'
+            env = dict(os.environ, HOME=tmp, CODEX_HOME=str(home / 'codex'))
+            dry = subprocess.run(['bash', str(ROOT / 'scripts' / 'install-mac.sh'),
+                                  '--dry-run', '--state-dir', str(state_dir)],
+                                 env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+            self.assertEqual(0, dry.returncode, dry.stdout)
+            self.assertIn(str(state_dir / 'relay.py'), dry.stdout)
+            self.assertFalse((state_dir / 'relay.py').exists(), 'dry-run must not stage relay.py')
+
+            with socket.socket() as sock:
+                sock.bind(('127.0.0.1', 0))
+                port = sock.getsockname()[1]
+            run = subprocess.run(['bash', str(ROOT / 'scripts' / 'install-mac.sh'),
+                                  '--no-autostart', '--no-config', '--port', str(port),
+                                  '--state-dir', str(state_dir)],
+                                 env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+            self.assertEqual(0, run.returncode, run.stdout)
+            staged = state_dir / 'relay.py'
+            self.assertTrue(staged.exists(), 'install-mac.sh did not stage relay.py into state-dir')
+            self.assertEqual(staged.read_bytes(), (ROOT / 'relay' / 'relay.py').read_bytes())
+            plist_path = home / 'Library' / 'LaunchAgents' / 'com.codex-overload-fix.relay.plist'
+            plist = plistlib.loads(plist_path.read_bytes())
+            self.assertEqual(plist['ProgramArguments'][1], str(staged))
+
 
 if __name__ == '__main__':
     unittest.main()
