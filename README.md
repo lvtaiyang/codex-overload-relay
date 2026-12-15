@@ -27,7 +27,7 @@ When upstream or proxy chains omit `Content-Type` on HTTP 200 SSE streams, or em
 - **Headerless SSE sniffing**: When an uncompressed HTTP 200 response omits `Content-Type`, the first chunk is sniffed for SSE framing so in-band `server_is_overloaded` errors are still intercepted and retried before output begins; non-SSE streams pass through untouched without forging `Content-Type`.
 - **HTTP 200 JSON overload detection**: Retries JSON overload payloads before output while strictly excluding normal model outputs, quota/billing errors, and auth failures, without truncating large chunked JSON bodies.
 - **`--retry-after-cap` / `-RetryAfterCap` (default `8` s; `0` disables the cap)**: Caps **in-band event** `retry-after` hints so 300 s+ server suggestions do not stall a turn; a real HTTP 429/5xx `Retry-After` header is still honored within the retry budget. Supported across Windows, macOS, and Linux installers.
-- **Aligned logging & stats**: Logs note `(capped=...)` when a long hint is capped; the local dashboard and `tools/analyze_log.py` count budget-exhausted retries and modern overload log entries accurately.
+- **Aligned logging, stats & recovery check**: Logs note `(capped=...)` when a long hint is capped; the local dashboard and `tools/analyze_log.py` count budget-exhausted retries accurately and include a passive 72-hour recovery check that prompts you to test uninstalling the relay once upstream stays clean for >= 24h and >= 30 requests (with 0 overloads in 24h and >= 95% first-try success).
 
 > Note: These changes mitigate upstream overload interruptions and stalls; they cannot add server capacity. During heavy upstream throttling a turn may still wait tens of seconds across retries before streaming begins.
 
@@ -276,7 +276,7 @@ Download a release Skill bundle from [Releases](https://github.com/lvtaiyang/cod
 
 Installing the Skill makes instructions and runtime files available; it does not start a service or modify Codex configuration. Execution requires a local agent, Python 3.9+, and authorization to install. Other agents can help configure Codex; loading this Skill does not reroute their own model traffic. A cloud-only chat cannot install a service on your computer.
 
-Source: [SKILL.md](skills/codex-overload-fix/SKILL.md). Distribute the complete ZIP, not SKILL.md alone. Keep its installed location stable while the relay uses it; uninstall the relay before moving or deleting the Skill. Build with `python3 tools/make_skill_release.py v1.6.1 --out codex-overload-relay-skill-1.6.1.zip` (or `HEAD`). See the [official Skill documentation](https://developers.openai.com/codex/skills) for client-specific discovery rules.
+Source: [SKILL.md](skills/codex-overload-fix/SKILL.md). Distribute the complete ZIP, not SKILL.md alone. Keep its installed location stable while the relay uses it; uninstall the relay before moving or deleting the Skill. Build with `python3 tools/make_skill_release.py v1.7.0 --out codex-overload-relay-skill-1.7.0.zip` (or `HEAD`). See the [official Skill documentation](https://developers.openai.com/codex/skills) for client-specific discovery rules.
 
 <br>
 
@@ -286,7 +286,7 @@ Source: [SKILL.md](skills/codex-overload-fix/SKILL.md). Distribute the complete 
 
 Run `python dashboard/server.py` (or `python3` on macOS/Linux), then open http://127.0.0.1:8899/ . For a custom state directory, use `python dashboard/server.py --log "/path/to/relay.log"`. Stop it with Ctrl+C. It is optional and is not registered at login. In a Skill bundle, run this command from the Skill's `runtime/` directory.
 
-The dashboard reads only the current log, showing request counts, retries, streams started, retry exhaustion, cancellations and HTTP errors. It does not capture answers or read credentials, does not expose raw logs, and binds only to loopback with Host/Origin checks and no cross-origin allowance. “Streams started” means forwarding began, not that the full answer succeeded. The default window is 60 minutes; use `--minutes 120` to change it. Rotated logs are not included. Missing logs and an idle relay are shown explicitly.
+The dashboard reads only the current log, showing request counts, retries, streams started, retry exhaustion, cancellations, HTTP errors, and a **passive recovery check** (last 72 hours) that flags when upstream has stayed clean long enough (`>= 30` requests spanning `>= 24h`, `>= 95%` first-try success, `0` overloads/exhaustions in 24h) to test uninstalling the relay and returning to direct official connections. It does not capture answers or read credentials, does not expose raw logs, and binds only to loopback with Host/Origin checks and no cross-origin allowance. “Streams started” means forwarding began, not that the full answer succeeded. The default window is 60 minutes; use `--minutes 120` to change it. Rotated logs are not included. Missing logs and an idle relay are shown explicitly.
 
 <br>
 

@@ -28,7 +28,9 @@ Read the runtime README for the selected platform and requested operation. Keep 
 
 Confirm the exact error and platform. Separate recurring capacity errors from expired login, exhausted quota, network failure, and context-length errors. Suggest a fresh conversation and reducing unused context when appropriate. Existing measurements are from a small sample, not a universal account-routing rule.
 
-For an existing relay, inspect its local listener and log statistics. Logs from older releases may contain response text. Do not read or print auth.json, tokens, full request bodies, or private log content; request only redacted excerpts when needed. Do not run capture_server.py without a specific request to capture conversation data.
+For an existing relay, inspect its local listener and log statistics (e.g., `python3 tools/analyze_log.py "<log-path>"` or the local dashboard). Logs from older releases may contain response text. Do not read or print auth.json, tokens, full request bodies, or private log content; request only redacted excerpts when needed. Do not run capture_server.py without a specific request to capture conversation data.
+
+When checking whether the relay is still needed, review the passive 72-hour recovery assessment (`likely_recovered` requires at least 30 consecutive clean requests spanning >= 24 hours, >= 95% first-try success, and 0 overload/exhausted events in the last 24 hours). If it reports `likely_recovered`, proactively tell the user that upstream appears recovered and offer the platform uninstaller to test returning to direct official connections (verify 3–5 direct turns afterwards). Never uninstall or edit `config.toml` automatically without the user's confirmation.
 
 ## Install or remove
 

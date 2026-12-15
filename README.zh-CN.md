@@ -27,7 +27,7 @@
 - **无 `Content-Type` 的 SSE 首块嗅探**：当 HTTP 200 未压缩响应缺少 `Content-Type` 时，按首块内容嗅探是否为 SSE，避免漏掉流内 `server_is_overloaded` 错误；非 SSE 响应原样透传，不伪造响应头。
 - **HTTP 200 JSON 过载识别**：识别 JSON 响应中的过载/满载报错并在输出前重试，同时严格排除正常模型输出、额度不足与鉴权错误，且不截断超大 chunked JSON。
 - **`--retry-after-cap` / `-RetryAfterCap`（默认 `8` 秒，传 `0` 关闭上限）**：限制**事件内嵌**的 `retry-after` 提示，避免被 300 秒以上的上游退避建议拖死；HTTP 429/5xx 响应头里的 `Retry-After` 仍按响应头在重试预算内等待。三端安装脚本均已支持该参数。
-- **日志与统计对齐**：日志在触发上限时标出 `(capped=...)`，面板与 `tools/analyze_log.py` 同步支持预算耗尽与最新过载日志格式。
+- **日志、统计与官方恢复评估**：日志在触发上限时标出 `(capped=...)`，面板与 `tools/analyze_log.py` 同步支持预算耗尽计数，并新增基于最近 72 小时日志的被动「官方恢复评估」——当连续干净请求达到 `≥ 30` 次、跨度 `≥ 24` 小时、首次直通率 `≥ 95%` 且近 24 小时 0 次过载/耗尽时，主动提示用户测试卸载中继、回到官方直连（绝不自动静默卸载）。
 
 > 注：以上改进只缓解服务端偶发/高频 `server_is_overloaded` 引起的中断或卡死，无法消除上游本身的算力限流；单轮遇到连续满载时仍可能等待数十秒后接通。
 
@@ -276,7 +276,7 @@ python3 relay/relay.py --port 8787 --log relay.log --max-attempts 30 --backoff-b
 
 安装 Skill 只会提供指令和运行文件，不会自动启动服务或修改配置。执行需要本地 Agent、Python 3.9+ 和安装授权。其他 Agent 可以帮助配置 Codex，但加载此 Skill 不会改变其他 Agent 自身的模型请求路径；纯云端聊天无法在你的电脑上安装服务。
 
-源码入口：[SKILL.md](skills/codex-overload-fix/SKILL.md)。分发时请使用完整 ZIP，不要只复制 SKILL.md。中继依赖安装位置，移动或删除 Skill 前请先卸载中继。打包命令：`python3 tools/make_skill_release.py v1.6.1 --out codex-overload-relay-skill-1.6.1.zip`（也可用 `HEAD`）。客户端发现规则请参照[官方 Skill 文档](https://developers.openai.com/codex/skills)。
+源码入口：[SKILL.md](skills/codex-overload-fix/SKILL.md)。分发时请使用完整 ZIP，不要只复制 SKILL.md。中继依赖安装位置，移动或删除 Skill 前请先卸载中继。打包命令：`python3 tools/make_skill_release.py v1.7.0 --out codex-overload-relay-skill-1.7.0.zip`（也可用 `HEAD`）。客户端发现规则请参照[官方 Skill 文档](https://developers.openai.com/codex/skills)。
 
 <br>
 
@@ -286,7 +286,7 @@ python3 relay/relay.py --port 8787 --log relay.log --max-attempts 30 --backoff-b
 
 运行 `python dashboard/server.py`（macOS/Linux 也可用 `python3`），然后打开 http://127.0.0.1:8899/ 。如果安装时指定了其他状态目录，运行 `python dashboard/server.py --log "/日志所在路径/relay.log"`。按 Ctrl+C 停止。面板按需启动，不会注册登录自启动。使用独立 Skill 包时，请从 Skill 的 `runtime/` 目录运行此命令。
 
-面板只读取当前日志，展示请求数、重试数、开始转发、重试耗尽、取消和 HTTP 错误。不记录回答、不读取凭证、不提供原始日志接口；只监听本地回环地址，检查 Host/Origin，不开放跨域读取。“开始转发”不代表整次回答成功。默认显示最近 60 分钟，可用 `--minutes 120` 调整；不包含已经轮换的旧日志。找不到日志和没有活动时会明确显示。
+面板只读取当前日志，展示请求数、重试数、开始转发、重试耗尽、取消、HTTP 错误，以及**基于最近 72 小时日志的「官方恢复评估」**——当满足连续无过载 `≥ 30` 次、跨度 `≥ 24` 小时、首次直通率 `≥ 95%` 且近 24 小时 0 次过载/耗尽时，面板会显示绿色提示和三端卸载命令，提醒你可以测试退出中继、回到官方直连（绝不自动改配置）。不记录回答、不读取凭证、不提供原始日志接口；只监听本地回环地址，检查 Host/Origin，不开放跨域读取。“开始转发”不代表整次回答成功。默认显示最近 60 分钟，可用 `--minutes 120` 调整；不包含已经轮换的旧日志。找不到日志和没有活动时会明确显示。
 
 <br>
 

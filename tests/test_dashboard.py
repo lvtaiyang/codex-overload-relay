@@ -1,5 +1,5 @@
 import importlib.util
-from datetime import datetime
+from datetime import datetime, timedelta
 import http.client
 import json
 from pathlib import Path
@@ -11,6 +11,9 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('dashboard', ROOT / 'dashboard/server.py')
 dashboard = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(dashboard)
+spec = importlib.util.spec_from_file_location('analyze_log', ROOT / 'tools/analyze_log.py')
+analyze_log = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(analyze_log)
 
 
 class DashboardTests(unittest.TestCase):
@@ -79,3 +82,56 @@ class DashboardTests(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
                 thread.join(2)
+
+    def test_recovery_assessment_states_and_cli_parity(self):
+        now = datetime(2026, 12, 16, 12, 0, 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. Missing log -> unavailable
+            missing = Path(tmp) / 'missing.log'
+            self.assertEqual(dashboard.metrics(missing, now=now)['recovery']['status'], 'unavailable')
+
+            # 2. Recent overload -> active_protection
+            active = Path(tmp) / 'active.log'
+            active.write_text('\n'.join([
+                '2026-12-16 11:00:00 [100] POST /responses (1000B) | PRIVATE',
+                '2026-12-16 11:00:10 [100] attempt 1: retryable (overload) retry_after=320s (capped=2s)',
+                '2026-12-16 11:00:22 [100] attempt 2: ok, streaming',
+            ]), encoding='utf8')
+            res = dashboard.metrics(active, now=now)
+            self.assertEqual(res['recovery']['status'], 'active_protection')
+            self.assertEqual(res['recovery']['recent_24h_overloads'], 1)
+            self.assertNotIn('PRIVATE', json.dumps(res))
+            self.assertEqual(analyze_log.assess_recovery(active, now=now)['status'], 'active_protection')
+
+            # 3. Short burst of 40 clean requests over 2h -> observing (span < 24h)
+            burst = Path(tmp) / 'burst.log'
+            burst_lines = []
+            for i in range(40):
+                ts = (now - timedelta(minutes=120 - i * 2)).strftime('%Y-%m-%d %H:%M:%S')
+                burst_lines.append(f'{ts} [{200 + i}] POST /responses (1000B)')
+                burst_lines.append(f'{ts} [{200 + i}] attempt 1: ok, streaming')
+            burst.write_text('\n'.join(burst_lines), encoding='utf8')
+            rec_burst = dashboard.metrics(burst, now=now)['recovery']
+            self.assertEqual(rec_burst['status'], 'observing')
+            self.assertEqual(rec_burst['clean_requests'], 40)
+            self.assertLess(rec_burst['clean_span_hours'], 24.0)
+            self.assertEqual(analyze_log.assess_recovery(burst, now=now)['status'], 'observing')
+
+            # 4. Old outage 40h ago followed by 32 clean requests across 26h -> likely_recovered
+            recovered = Path(tmp) / 'recovered.log'
+            rec_lines = [
+                '2026-12-14 20:00:00 [99] POST /responses (1000B)',
+                '2026-12-14 20:00:10 [99] attempt 1: retryable (overload) retry_after=350s',
+            ]
+            for i in range(32):
+                ts = (now - timedelta(hours=26) + timedelta(minutes=i * 50)).strftime('%Y-%m-%d %H:%M:%S')
+                rec_lines.append(f'{ts} [{300 + i}] POST /responses (2000B)')
+                rec_lines.append(f'{ts} [{300 + i}] attempt 1: ok, streaming')
+            recovered.write_text('\n'.join(rec_lines), encoding='utf8')
+            rec_ok = dashboard.metrics(recovered, now=now)['recovery']
+            self.assertEqual(rec_ok['status'], 'likely_recovered')
+            self.assertEqual(rec_ok['clean_requests'], 32)
+            self.assertGreaterEqual(rec_ok['clean_span_hours'], 24.0)
+            self.assertEqual(rec_ok['recent_24h_overloads'], 0)
+            self.assertEqual(rec_ok['first_try_rate'], 100.0)
+            self.assertEqual(analyze_log.assess_recovery(recovered, now=now)['status'], 'likely_recovered')

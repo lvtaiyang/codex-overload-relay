@@ -17,8 +17,123 @@ from urllib.parse import urlsplit
 STAMP = re.compile(r'^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) (.*)$')
 REQUEST = re.compile(r'^\[(\d+)\] POST /[^ ]*responses(?:\?[^ ]*)? \((\d+)B\)')
 RESULT = re.compile(r'^\[(\d+)\] attempt (\d+): (.*)$')
+EXHAUSTED = re.compile(r'^\[\d+\] (?:retry delay [^;\r\n]+ exceeds remaining budget; )?giving up after \d+ attempts$')
 ROOT = Path(__file__).resolve().parent
 MAX_LOG = 8 * 1024 * 1024
+RECOVERY_WINDOW_HOURS = 72
+RECOVERY_MIN_REQUESTS = 30
+RECOVERY_MIN_SPAN_HOURS = 24.0
+RECOVERY_MIN_FIRST_TRY_RATE = 95.0
+
+
+def assess_recovery(lines, now, available,
+                    window_hours=RECOVERY_WINDOW_HOURS,
+                    min_requests=RECOVERY_MIN_REQUESTS,
+                    min_span_hours=RECOVERY_MIN_SPAN_HOURS):
+    """Estimate whether upstream overload has subsided enough to test direct mode.
+
+    Uses only passive log statistics over the recent window (default 72h).
+    Never triggers on idle logs or short off-peak bursts; never exposes log text.
+    """
+    base = {
+        'status': 'unavailable',
+        'window_hours': window_hours,
+        'min_requests': min_requests,
+        'min_span_hours': min_span_hours,
+        'requests': 0,
+        'clean_requests': 0,
+        'clean_span_hours': 0.0,
+        'first_try_rate': 0.0,
+        'recent_24h_overloads': 0,
+        'recent_24h_exhausted': 0,
+    }
+    if not available:
+        return base
+    cutoff = now - timedelta(hours=window_hours)
+    cutoff_24h = now - timedelta(hours=24)
+    total_requests = 0
+    clean_requests = 0
+    clean_first_try_ok = 0
+    clean_first_ts = None
+    clean_last_ts = None
+    recent_24h_overloads = 0
+    recent_24h_exhausted = 0
+
+    for line in lines:
+        match = STAMP.match(line)
+        if not match:
+            continue
+        try:
+            stamp = datetime.strptime(match[1], '%Y-%m-%d %H:%M:%S')
+        except ValueError:
+            continue
+        if not cutoff <= stamp <= now:
+            continue
+        message = match[2]
+        if REQUEST.match(message):
+            total_requests += 1
+            clean_requests += 1
+            if clean_first_ts is None:
+                clean_first_ts = stamp
+            clean_last_ts = stamp
+            continue
+        result = RESULT.match(message)
+        if result:
+            attempt_no = int(result[2])
+            detail = result[3]
+            if detail.startswith('retryable ('):
+                if 'overload' in detail.lower():
+                    if stamp >= cutoff_24h:
+                        recent_24h_overloads += 1
+                    clean_requests = 0
+                    clean_first_try_ok = 0
+                    clean_first_ts = None
+                    clean_last_ts = None
+            elif attempt_no == 1 and (detail == 'ok, streaming'
+                                      or detail == 'upstream 200, passthrough (json 200)'):
+                if clean_requests > 0:
+                    clean_first_try_ok += 1
+        elif EXHAUSTED.match(message):
+            if stamp >= cutoff_24h:
+                recent_24h_exhausted += 1
+            clean_requests = 0
+            clean_first_try_ok = 0
+            clean_first_ts = None
+            clean_last_ts = None
+
+    clean_span_hours = (
+        round((clean_last_ts - clean_first_ts).total_seconds() / 3600.0, 1)
+        if clean_first_ts is not None and clean_last_ts is not None and clean_requests >= 2
+        else 0.0
+    )
+    first_try_rate = (
+        round(min(clean_first_try_ok, clean_requests) * 100.0 / clean_requests, 1)
+        if clean_requests > 0 else 0.0
+    )
+
+    if (clean_requests >= min_requests
+            and clean_span_hours >= min_span_hours
+            and recent_24h_overloads == 0
+            and recent_24h_exhausted == 0
+            and first_try_rate >= RECOVERY_MIN_FIRST_TRY_RATE):
+        status = 'likely_recovered'
+    elif recent_24h_overloads > 0 or recent_24h_exhausted > 0:
+        status = 'active_protection'
+    else:
+        status = 'observing'
+
+    return {
+        'status': status,
+        'window_hours': window_hours,
+        'min_requests': min_requests,
+        'min_span_hours': min_span_hours,
+        'requests': total_requests,
+        'clean_requests': clean_requests,
+        'clean_span_hours': clean_span_hours,
+        'first_try_rate': first_try_rate,
+        'recent_24h_overloads': recent_24h_overloads,
+        'recent_24h_exhausted': recent_24h_exhausted,
+    }
 
 
 def metrics(path, minutes=60, now=None):
@@ -68,7 +183,7 @@ def metrics(path, minutes=60, now=None):
                     category = 'started'
                 elif re.fullmatch(r'upstream [45]\d\d, passthrough(?: \([^\r\n]*\))?', detail):
                     category = 'http_errors'
-            elif re.match(r'^\[\d+\] (?:retry delay [^;\r\n]+ exceeds remaining budget; )?giving up after \d+ attempts$', message):
+            elif EXHAUSTED.match(message):
                 category = 'exhausted'
             elif re.match(r'^\[\d+\] abandoning retries after \d+ attempts \(client gone\)$', message):
                 category = 'cancelled'
@@ -88,8 +203,9 @@ def metrics(path, minutes=60, now=None):
             buckets.setdefault(bucket, Counter())[category] += 1
             # Whitelisted categories only: never send original log text.
             events.append({'time': stamp.strftime('%H:%M:%S'), 'kind': category})
+    recovery = assess_recovery(lines, now, available)
     return {'available': available, 'minutes': minutes, 'counts': dict(counts),
-            'sizes': sizes, 'streams': dict(streams),
+            'sizes': sizes, 'streams': dict(streams), 'recovery': recovery,
             'trend': [{'time': t, 'requests': c['requests'], 'retries': c['retries']}
                       for t, c in buckets.items()], 'events': events[-30:][::-1]}
 
