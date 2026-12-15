@@ -68,7 +68,7 @@ def metrics(path, minutes=60, now=None):
                     category = 'started'
                 elif re.fullmatch(r'upstream [45]\d\d, passthrough(?: \([^\r\n]*\))?', detail):
                     category = 'http_errors'
-            elif re.match(r'^\[\d+\] giving up after \d+ attempts$', message):
+            elif re.match(r'^\[\d+\] (?:retry delay [^;\r\n]+ exceeds remaining budget; )?giving up after \d+ attempts$', message):
                 category = 'exhausted'
             elif re.match(r'^\[\d+\] abandoning retries after \d+ attempts \(client gone\)$', message):
                 category = 'cancelled'

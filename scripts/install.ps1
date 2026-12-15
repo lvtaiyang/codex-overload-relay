@@ -16,6 +16,10 @@
     Upstream proxy, e.g. http://127.0.0.1:7897. Omit if your system proxy already
     covers chatgpt.com.
 
+.PARAMETER RetryAfterCap
+    Upper bound in seconds on an upstream Retry-After hint. Default 8; pass 0 to
+    disable the cap and honor the full upstream hint.
+
 .PARAMETER NoAutostart
     Generate the launchers but do not register the watchdog to start at login.
 
@@ -30,6 +34,7 @@ param(
     [int]$Port = 8787,
     [string]$Proxy = "",
     [string]$StateDir = "",
+    [double]$RetryAfterCap = 8,
     [switch]$NoAutostart,
     [switch]$NoConfig
 )
@@ -63,6 +68,10 @@ $runName   = 'CodexOverloadRelay'
 if (-not (Test-Path $relayPy)) {
     throw "relay.py not found at $relayPy - run this from the repository's scripts\ folder."
 }
+if ([double]::IsNaN($RetryAfterCap) -or [double]::IsInfinity($RetryAfterCap) -or $RetryAfterCap -lt 0) {
+    throw "RetryAfterCap must be a finite non-negative number: $RetryAfterCap"
+}
+$retryAfterCapArg = $RetryAfterCap.ToString([Globalization.CultureInfo]::InvariantCulture)
 
 # ---------------------------------------------------------------- find python
 Write-Step 'Looking for Python...'
@@ -146,6 +155,7 @@ $argList = @(
     '--max-attempts 30',
     '--backoff-base 1',
     '--backoff-max 8',
+    "--retry-after-cap $retryAfterCapArg",
     '--total-budget 300',
     '--commit-deadline 120'
 )

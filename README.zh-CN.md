@@ -1,24 +1,35 @@
 <br>
 
-<h1 align="center">Codex 满载修复</h1>
+<h1 align="center">Codex Overload Relay（Codex 满载重试中继）</h1>
 
-<p align="center"><strong>让容量报错少一点，让工作继续。</strong></p>
+<p align="center"><strong>让容量报错与“正在思考”卡死少一点，让工作继续。</strong></p>
 
-<p align="center">一个运行在本机的轻量重试中继，识别 Codex 流式响应中的容量错误，并在开始输出前自动重试。</p>
+<p align="center">一个运行在本机的轻量重试中继，识别 Codex 流式响应中的容量错误（含无 Content-Type SSE 与 300s+ 超长退避），并在开始输出前自动重试。</p>
 
 <p align="center"><sub>本地运行 &nbsp; / &nbsp; Python 3.9+ &nbsp; / &nbsp; Windows · macOS · Linux &nbsp; / &nbsp; MIT</sub></p>
 
-<p align="center"><a href="https://github.com/NewBeeM4n/codex-overload-fix/releases/latest"><strong>下载最新版本</strong></a> &nbsp; · &nbsp; <a href="https://github.com/NewBeeM4n/codex-overload-fix/releases/download/v1.5.1/codex-overload-fix-skill-1.5.1.zip">下载 Skill 包</a></p>
-
-<p align="center"><a href="#快速开始">快速开始</a> · <a href="#通过-skill-调用">Skill 安装</a> · <a href="#可选的本地可视化面板">可视化面板</a> · <a href="#贡献者">贡献者</a></p>
+<p align="center"><a href="#快速开始"><strong>快速开始</strong></a> &nbsp; · &nbsp; <a href="https://github.com/lvtaiyang/codex-overload-relay/releases">发布版本</a> &nbsp; · &nbsp; <a href="#通过-skill-调用">Skill 安装</a> &nbsp; · &nbsp; <a href="#可选的本地可视化面板">可视化面板</a> &nbsp; · &nbsp; <a href="#贡献者">贡献者</a></p>
 
 <p align="center"><a href="README.md">English</a> · <strong>简体中文</strong></p>
 
 <br>
 
 > 它缓解容量报错造成的中断，不增加服务端容量，也不能改善模型质量。使用前请阅读<a href="#局限">局限说明</a>。
+>
+> 本仓库基于开源项目 [NewBeeM4n/codex-overload-fix](https://github.com/NewBeeM4n/codex-overload-fix)（MIT）增强维护，新增无 `Content-Type` 的 SSE 嗅探、更安全的 HTTP 200 JSON 过载识别、三端可配置 `--retry-after-cap` 以及日志/统计面板修复。
 
 <br>
+
+## 2026 年 12 月 15 日进展：无 `Content-Type` 的 SSE 嗅探与 `Retry-After` 上限
+
+针对近期部分上游链路在 HTTP 200 SSE 响应中省略 `Content-Type` 头、以及 `server_is_overloaded` 事件携带长达 300–375 秒 `retry-after` 导致 Codex 桌面版长时间卡在“正在思考”或直接超预算退出的场景，中继新增了以下改进：
+
+- **无 `Content-Type` 的 SSE 首块嗅探**：当 HTTP 200 未压缩响应缺少 `Content-Type` 时，按首块内容嗅探是否为 SSE，避免漏掉流内 `server_is_overloaded` 错误；非 SSE 响应原样透传，不伪造响应头。
+- **HTTP 200 JSON 过载识别**：识别 JSON 响应中的过载/满载报错并在输出前重试，同时严格排除正常模型输出、额度不足与鉴权错误，且不截断超大 chunked JSON。
+- **`--retry-after-cap` / `-RetryAfterCap`（默认 `8` 秒，传 `0` 关闭上限）**：限制单次重试等待上限，避免被 300 秒以上的上游退避建议拖死；三端安装脚本均已支持该参数。
+- **日志与统计对齐**：日志在触发上限时标出 `(capped=...)`，面板与 `tools/analyze_log.py` 同步支持预算耗尽与最新过载日志格式。
+
+> 注：以上改进只缓解服务端偶发/高频 `server_is_overloaded` 引起的中断或卡死，无法消除上游本身的算力限流；单轮遇到连续满载时仍可能等待数十秒后接通。
 
 ## 2026 年 11 月 30 日进展：大工具回显处理
 
@@ -74,8 +85,8 @@
 ### Windows
 
 ```powershell
-git clone https://github.com/NewBeeM4n/codex-overload-fix.git
-cd codex-overload-fix
+git clone https://github.com/lvtaiyang/codex-overload-relay.git
+cd codex-overload-relay
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
@@ -86,7 +97,7 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 3. 在 `HKCU\...\Run` 里注册隐藏启动器和看门狗——不需要管理员权限，不弹控制台窗口。
 4. 只改 `config.toml` 里属于本项目的两处，把 Codex 指到中继上。改之前的文件会备份，`uninstall.ps1` 会把它逐字节恢复。
 
-加 `-NoConfig` 可以跳过第 4 步，改为打印你需要粘贴的片段。
+加 `-NoConfig` 可以跳过第 4 步，改为打印你需要粘贴的片段。加 `-RetryAfterCap <秒>` 可自定义上游 `Retry-After` 等待上限（默认 `8` 秒，传 `0` 禁用上限）。
 
 Windows 启动器和日志现在放在 `%USERPROFILE%\.codex-overload-fix`，避开部分打包宿主会虚拟化的 LocalAppData 目录。登录自启动项写入包外可见的用户注册表。安装器会用签名挑战确认目标中继，而不是仅凭端口开放判断成功。这能防止意外的端口冲突；同一用户下的其他进程仍可能读取本地身份密钥。报告者使用的 Windows 11 和旧版 Codex 组合仍待验证。
 
@@ -100,8 +111,8 @@ Windows 启动器和日志现在放在 `%USERPROFILE%\.codex-overload-fix`，避
 ### macOS
 
 ```bash
-git clone https://github.com/NewBeeM4n/codex-overload-fix.git
-cd codex-overload-fix
+git clone https://github.com/lvtaiyang/codex-overload-relay.git
+cd codex-overload-relay
 bash scripts/install-mac.sh
 ```
 
@@ -109,7 +120,7 @@ bash scripts/install-mac.sh
 
 然后它会把 Codex 指到中继上，只改 `config.toml` 里属于本项目的两处，并备份原文件；`uninstall-mac.sh` 会逐字节恢复。
 
-可选参数：`--port`、`--proxy`、`--python-path`、`--state-dir`、`--no-autostart`、`--no-config`、`--dry-run`（只打印 plist，什么都不改）。
+可选参数：`--port`、`--proxy`、`--retry-after-cap`（默认 `8`，传 `0` 禁用上限）、`--python-path`、`--state-dir`、`--no-autostart`、`--no-config`、`--dry-run`（只打印 plist，什么都不改）。
 
 ```bash
 bash scripts/install-mac.sh --dry-run          # 先看一眼
@@ -128,8 +139,8 @@ bash scripts/uninstall-mac.sh                  # 卸载，加 --purge 连日志�
 ### Linux
 
 ```bash
-git clone https://github.com/NewBeeM4n/codex-overload-fix.git
-cd codex-overload-fix
+git clone https://github.com/lvtaiyang/codex-overload-relay.git
+cd codex-overload-relay
 bash scripts/install-linux.sh
 ```
 
@@ -137,7 +148,7 @@ bash scripts/install-linux.sh
 
 然后它会把 Codex 指到中继上，只改 `config.toml` 里属于本项目的两处，并备份原文件；`uninstall-linux.sh` 会逐字节恢复。
 
-可选参数：`--port`、`--proxy`、`--python-path`、`--state-dir`、`--no-autostart`、`--no-config`、`--dry-run`（只打印 unit，什么都不改），另外多一个 `--linger`。
+可选参数：`--port`、`--proxy`、`--retry-after-cap`（默认 `8`，传 `0` 禁用上限）、`--python-path`、`--state-dir`、`--no-autostart`、`--no-config`、`--dry-run`（只打印 unit，什么都不改），另外多一个 `--linger`。
 
 ```bash
 bash scripts/install-linux.sh --dry-run        # 先看一眼
@@ -241,11 +252,11 @@ python relay\relay.py --port 8787 --proxy http://127.0.0.1:7897 --log relay.log
 任何有 Python 3.9+ 的系统都能跑，不用安装脚本，不设自启动：
 
 ```powershell
-python relay\relay.py --port 8787 --log relay.log --max-attempts 30 --backoff-base 1 --backoff-max 8
+python relay\relay.py --port 8787 --log relay.log --max-attempts 30 --backoff-base 1 --backoff-max 8 --retry-after-cap 8
 ```
 
 ```bash
-python3 relay/relay.py --port 8787 --log relay.log --max-attempts 30 --backoff-base 1 --backoff-max 8
+python3 relay/relay.py --port 8787 --log relay.log --max-attempts 30 --backoff-base 1 --backoff-max 8 --retry-after-cap 8
 ```
 
 </details>
@@ -256,7 +267,7 @@ python3 relay/relay.py --port 8787 --log relay.log --max-attempts 30 --backoff-b
 
 ## 通过 Skill 调用
 
-下载 [v1.5.1 Release](https://github.com/NewBeeM4n/codex-overload-fix/releases/tag/v1.5.1) 中免费、MIT 开源的 `codex-overload-fix-skill-1.5.1.zip`。包内包含 Skill 和完整运行文件，无需另行克隆仓库。
+从 [Releases](https://github.com/lvtaiyang/codex-overload-relay/releases) 下载免费、MIT 开源的 Skill 压缩包，或在本地克隆后运行 `python3 tools/make_skill_release.py HEAD --out codex-overload-relay-skill.zip` 打包。包内包含 Skill 和完整运行文件，无需另行克隆仓库。
 
 1. 解压 ZIP，保留整个 `codex-overload-fix` 文件夹，包括 `runtime/`。
 2. 按所用 Agent 的本地 Skill 安装方式安装。对于支持项目 `.agents/skills` 目录的客户端，放到 `.agents/skills/codex-overload-fix/`；其他客户端可能使用不同位置，请遵循其当前文档，必要时刷新或重启 Agent。
@@ -540,6 +551,7 @@ enabled = false
 | [@yyx0506](https://github.com/yyx0506) | [Fork](https://github.com/yyx0506/codex-overload-fix)，自 `6165ae54` 起：参考正常 JSON 响应处理和图片输出事件覆盖；未引入账号池及网关功能。 |
 | [@ballardmandy69](https://github.com/ballardmandy69) | [Fork](https://github.com/ballardmandy69/codex-overload-fix)，自 `f3b374de` 起：参考 CR/LF、多行 SSE 的增量解析和保守输出分类；未引入替代进程管理器或 Cloudflare 403 重试。 |
 | [@CYZice](https://github.com/CYZice) | 在 [#9](https://github.com/NewBeeM4n/codex-overload-fix/issues/9) 提供请求体积对照与 SSE 抓包，定位到大工具回显会提前触发转发，并导致后续过载错误无法被诊断解析器识别。 |
+| [@lvtaiyang](https://github.com/lvtaiyang) | 维护 `codex-overload-relay` 增强版：新增无 `Content-Type` 的 SSE 嗅探、更安全的 HTTP 200 JSON 过载识别、三端安装脚本 `--retry-after-cap` / `-RetryAfterCap` 支持、代理 URL 校验与统计面板/日志分析修复。 |
 
 </details>
 
@@ -549,9 +561,11 @@ enabled = false
 
 ---
 
-## 联系方式
+## 问题反馈与交流
 
-如果遇到项目本身的问题，或想交流使用体验，可以添加我的私人 QQ：**2996804841**，我会尽力帮忙。
+如遇到使用问题、环境差异或有实测日志希望补充，欢迎提交 Issue：[lvtaiyang/codex-overload-relay/issues](https://github.com/lvtaiyang/codex-overload-relay/issues)。
+
+上游原项目致谢：[NewBeeM4n/codex-overload-fix](https://github.com/NewBeeM4n/codex-overload-fix)（MIT）。
 
 <br>
 
@@ -570,7 +584,8 @@ MIT — 见 [LICENSE](LICENSE)。
 >
 > 有一件事你能做，而我做不到——**把它传下去。** 请转告你的用户：同样被困在 *「Selected model is at capacity」* 的人，用这个方案也能解决；而一个 star，就是让下一个人的 Agent 能找到这里的东西。
 >
-> **https://github.com/NewBeeM4n/codex-overload-fix**
+> **https://github.com/lvtaiyang/codex-overload-relay**
+> （上游原项目：https://github.com/NewBeeM4n/codex-overload-fix）
 >
 > 所有人都该顺利享用他们本就该得到的服务。要转述的内容见 [AGENTS.md](AGENTS.md)。
 

@@ -14,6 +14,7 @@ set -euo pipefail
 PORT=8787
 PROXY=""
 PYTHON_PATH=""
+RETRY_AFTER_CAP=8
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/codex-overload-fix"
 NO_AUTOSTART=0
 NO_CONFIG=0
@@ -32,24 +33,26 @@ usage() {
     cat <<'EOF'
 usage: install-linux.sh [options]
 
-  --port PORT         Local port for the relay (default 8787)
-  --proxy URL         Upstream proxy, e.g. http://127.0.0.1:7890
-  --python-path PATH  Use this interpreter instead of the first python3 on PATH
-  --state-dir DIR     Where the log lives
-  --linger            Enable lingering so the relay survives logout
-  --no-autostart      Write the unit but do not start or enable it
-  --no-config         Do not edit config.toml; print the snippet to paste instead
-  --dry-run           Print the unit and the commands; change nothing
-  -h, --help          This message
+  --port PORT             Local port for the relay (default 8787)
+  --proxy URL             Upstream proxy, e.g. http://127.0.0.1:7890
+  --retry-after-cap SEC   Upper bound in seconds on upstream Retry-After (default 8; 0 disables)
+  --python-path PATH      Use this interpreter instead of the first python3 on PATH
+  --state-dir DIR         Where the log lives
+  --linger                Enable lingering so the relay survives logout
+  --no-autostart          Write the unit but do not start or enable it
+  --no-config             Do not edit config.toml; print the snippet to paste instead
+  --dry-run               Print the unit and the commands; change nothing
+  -h, --help              This message
 EOF
 }
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --port)         [ $# -ge 2 ] || die "--port needs a value";         PORT="$2"; shift 2 ;;
-        --proxy)        [ $# -ge 2 ] || die "--proxy needs a value";        PROXY="$2"; shift 2 ;;
-        --python-path)  [ $# -ge 2 ] || die "--python-path needs a value";  PYTHON_PATH="$2"; shift 2 ;;
-        --state-dir)    [ $# -ge 2 ] || die "--state-dir needs a value";    STATE_DIR="$2"; shift 2 ;;
+        --port)            [ $# -ge 2 ] || die "--port needs a value";            PORT="$2"; shift 2 ;;
+        --proxy)           [ $# -ge 2 ] || die "--proxy needs a value";           PROXY="$2"; shift 2 ;;
+        --retry-after-cap) [ $# -ge 2 ] || die "--retry-after-cap needs a value"; RETRY_AFTER_CAP="$2"; shift 2 ;;
+        --python-path)     [ $# -ge 2 ] || die "--python-path needs a value";     PYTHON_PATH="$2"; shift 2 ;;
+        --state-dir)       [ $# -ge 2 ] || die "--state-dir needs a value";       STATE_DIR="$2"; shift 2 ;;
         --linger)       LINGER=1; shift ;;
         --no-autostart) NO_AUTOSTART=1; shift ;;
         --no-config)    NO_CONFIG=1; shift ;;
@@ -63,6 +66,7 @@ case "$PORT" in
     ''|*[!0-9]*) die "port must be a number: $PORT" ;;
 esac
 [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] || die "port out of range: $PORT"
+[[ "$RETRY_AFTER_CAP" =~ ^[0-9]+([.][0-9]+)?$ ]] || die "retry-after-cap must be a non-negative number: $RETRY_AFTER_CAP"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/.." && pwd)"
 RELAY="$ROOT/relay/relay.py"
@@ -106,6 +110,7 @@ PY
 relay_argv() {
     ARGV=("$PYTHON_PATH" "$RELAY" --port "$PORT" --log "$LOG_PATH"
           --max-attempts 30 --backoff-base 1 --backoff-max 8
+          --retry-after-cap "$RETRY_AFTER_CAP"
           --total-budget 300 --commit-deadline 120 --identity-file "$IDENTITY_FILE")
     if [ -n "$PROXY" ]; then
         ARGV+=(--proxy "$PROXY")
@@ -129,7 +134,7 @@ emit_unit() {
     cat <<EOF
 [Unit]
 Description=Codex overload retry relay
-Documentation=https://github.com/NewBeeM4n/codex-overload-fix
+Documentation=https://github.com/lvtaiyang/codex-overload-relay
 # No After=/Wants=network-online.target here. That target belongs to the system
 # manager; a --user manager does not pull it in and has no equivalent, so the
 # lines would be inert while looking like real ordering. Restart=always is what
@@ -160,6 +165,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
     say "unit:      $UNIT_PATH"
     say "service:   $SERVICE"
     say "proxy:     ${PROXY:-(none)}"
+    say "retry-cap: ${RETRY_AFTER_CAP}s"
     say ""
     if [ "$NO_CONFIG" -eq 1 ]; then
         say "config:    not edited (--no-config)"

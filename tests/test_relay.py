@@ -46,7 +46,8 @@ class MockUpstream(BaseHTTPRequestHandler):
             payload(self)
             return
         self.send_response(status)
-        self.send_header('Content-Type', content_type)
+        if content_type:
+            self.send_header('Content-Type', content_type)
         self.send_header('Retry-After', type(self).retry_delay)
         self.send_header('Content-Length', str(len(payload)))
         self.end_headers()
@@ -63,6 +64,21 @@ class RelayStartupTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(argparse.ArgumentTypeError):
                 relay.positive_seconds(value)
         self.assertEqual(relay.positive_seconds('0.25'), 0.25)
+
+    def test_retry_after_cap_allows_zero_and_rejects_negative_or_non_finite(self):
+        for value in ('-1', '-0.1', 'nan', 'inf', '-inf'):
+            with self.subTest(value=value), self.assertRaises(argparse.ArgumentTypeError):
+                relay.non_negative_seconds(value)
+        self.assertEqual(relay.non_negative_seconds('0'), 0.0)
+        self.assertEqual(relay.non_negative_seconds('8.5'), 8.5)
+
+    def test_parse_proxy_handles_trailing_slash_and_rejects_socks(self):
+        self.assertEqual(relay.parse_proxy('http://127.0.0.1:7890/'), ('127.0.0.1', 7890))
+        self.assertEqual(relay.parse_proxy('127.0.0.1:7897'), ('127.0.0.1', 7897))
+        self.assertEqual(relay.parse_proxy('http://proxy.local'), ('proxy.local', 80))
+        for bad in ('socks5://127.0.0.1:1080', 'http://127.0.0.1:99999', 'http://:7890'):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                relay.parse_proxy(bad)
 
     def test_startup_never_waits_for_reverse_dns(self):
         with mock.patch('socket.getfqdn', side_effect=AssertionError('unexpected reverse DNS')):
@@ -144,9 +160,40 @@ class RelayTests(unittest.TestCase):
             self.assertEqual(self.request()[2], setup + refused)
         self.assertEqual(MockUpstream.calls, 1)
         self.assertIn('prelude_cap_hit limit=262144B', output.getvalue())
+        self.assertEqual(output.getvalue().count('prelude_cap_hit'), 1)
         self.assertIn('terminal=response.failed', output.getvalue())
         self.assertIn('code=server_is_overloaded; retry_after=355s; skipped_events=1', output.getvalue())
         self.assertNotIn('PRIVATE', output.getvalue())
+
+    def test_long_embedded_retry_hint_is_capped_for_fast_retry(self):
+        overload = event({'type': 'error', 'error': {'code': 'server_is_overloaded',
+                                                     'headers': {'retry-after-ms': '355000'}}})
+        ok = event({'type': 'response.output_text.delta', 'delta': 'test'})
+        MockUpstream.queued = [(200, 'text/event-stream', overload), (200, 'text/event-stream', ok)]
+        relay.ARGS.max_attempts = 2
+        relay.ARGS.total_budget = 5
+        relay.ARGS.backoff_base = 0
+        relay.ARGS.backoff_max = 0
+        relay.ARGS.retry_after_cap = 0.05
+        output = io.StringIO()
+        started = time.monotonic()
+        with contextlib.redirect_stdout(output):
+            status, _, body = self.request()
+        self.assertEqual((status, body, MockUpstream.calls), (200, ok, 2))
+        self.assertIn('retry_after=355s (capped=0.05s)', output.getvalue())
+        self.assertLess(time.monotonic() - started, 2)
+
+    def test_retry_after_cap_zero_disables_capping(self):
+        overload = event({'type': 'error', 'error': {'code': 'server_is_overloaded',
+                                                     'headers': {'retry-after-ms': '355000'}}})
+        MockUpstream.queued = [(200, 'text/event-stream', overload)]
+        relay.ARGS.max_attempts = 3
+        relay.ARGS.total_budget = 10
+        relay.ARGS.retry_after_cap = 0
+        started = time.monotonic()
+        status, _, body = self.request()
+        self.assertEqual((status, body, MockUpstream.calls), (200, overload, 1))
+        self.assertLess(time.monotonic() - started, 1)
 
     def test_embedded_retry_hint_outlives_budget_without_resend_or_header_changes(self):
         for kind in ('error', 'response.failed'):
@@ -314,6 +361,55 @@ class RelayTests(unittest.TestCase):
         handler = Handler()
         relay.Handler._stream_back(handler, {}, prelude, Connection(), Response(chunk))
         self.assertEqual(handler.wfile.getvalue(), prelude + chunk)
+
+    def test_headerless_sse_overload_retries_before_output(self):
+        overload = event({'type': 'error', 'error': {'code': 'server_is_overloaded', 'message': 'Selected model is at capacity.'}})
+        ok = event({'type': 'response.output_text.delta', 'delta': 'test'})
+        MockUpstream.queued = [(200, '', overload), (200, 'text/event-stream', ok)]
+        relay.ARGS.max_attempts = 2
+        status, _, body = self.request()
+        self.assertEqual((status, body, MockUpstream.calls), (200, ok, 2))
+
+    def test_json_overload_retries_before_output(self):
+        for overload in (
+            b'{"error":{"type":"service_unavailable_error","code":"server_is_overloaded","message":"Selected model is at capacity."}}',
+            b'{"detail":"Selected model is at capacity."}',
+        ):
+            with self.subTest(overload=overload):
+                MockUpstream.calls = 0
+                ok = b'{"id":"synthetic","output":[]}'
+                MockUpstream.queued = [(200, 'application/json', overload), (200, 'application/json', ok)]
+                relay.ARGS.max_attempts = 2
+                status, _, body = self.request()
+                self.assertEqual((status, body, MockUpstream.calls), (200, ok, 2))
+
+    def test_json_output_and_quota_error_mentioning_overload_are_never_retried(self):
+        for payload in (
+            b'{"id":"synthetic","output":[{"type":"message","text":"The server was overloaded yesterday."}]}',
+            b'{"error":{"code":"insufficient_quota","message":"Selected model is at capacity / overloaded"}}',
+        ):
+            with self.subTest(payload=payload):
+                MockUpstream.calls = 0
+                MockUpstream.queued = [(200, 'application/json', payload)]
+                relay.ARGS.max_attempts = 3
+                status, _, body = self.request()
+                self.assertEqual((status, body, MockUpstream.calls), (200, payload, 1))
+
+    def test_headerless_sse_valid_output_is_not_replayed(self):
+        ok = event({'type': 'response.output_text.delta', 'delta': 'test'})
+        MockUpstream.queued = [(200, '', ok)]
+        relay.ARGS.max_attempts = 3
+        status, headers, body = self.request()
+        self.assertEqual((status, body, MockUpstream.calls), (200, ok, 1))
+        self.assertEqual(headers['Content-Type'], 'text/event-stream')
+
+    def test_headerless_non_sse_stream_does_not_inject_sse_content_type(self):
+        payload = b'plain non-sse payload'
+        MockUpstream.queued = [(200, '', payload)]
+        relay.ARGS.max_attempts = 3
+        status, headers, body = self.request()
+        self.assertEqual((status, body, MockUpstream.calls), (200, payload, 1))
+        self.assertNotIn('Content-Type', headers)
 
     def test_valid_json_passes_once_with_content_type(self):
         payload = b'{"id":"synthetic","output":[]}'
@@ -528,6 +624,19 @@ class UnixInstallerTests(unittest.TestCase):
                 self.assertEqual(0, run.returncode, run.stdout)
                 self.assertEqual('model = "keep"\n', config.read_text())
                 self.assertIn('config.toml was not changed', run.stdout)
+
+    def test_installers_pass_and_validate_retry_after_cap(self):
+        for platform in ('linux', 'mac'):
+            with self.subTest(platform=platform):
+                script = ROOT / 'scripts' / ('install-' + platform + '.sh')
+                run = subprocess.run(['bash', str(script), '--dry-run', '--retry-after-cap', '12'],
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+                self.assertEqual(0, run.returncode, run.stdout)
+                self.assertIn('--retry-after-cap', run.stdout)
+                self.assertIn('12', run.stdout)
+                bad = subprocess.run(['bash', str(script), '--dry-run', '--retry-after-cap', '-1'],
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+                self.assertNotEqual(0, bad.returncode, bad.stdout)
 
 
 if __name__ == '__main__':

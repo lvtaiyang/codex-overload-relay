@@ -53,11 +53,9 @@ def parse(path, since=None):
                 rec["attempts"] += 1
                 if "ok, streaming" in msg:
                     rec["ok"] += 1
-                elif msg.startswith("giving up"):
-                    rec["giveup"] += 1
-                else:
+                elif "passthrough (" not in msg:
                     rec["kinds"].append(_kind(msg))
-            if msg.startswith("giving up"):
+            if msg.startswith("giving up") or "; giving up after " in msg:
                 rec["giveup"] += 1
     return reqs
 
@@ -70,9 +68,9 @@ def _field(msg, name):
 def _kind(msg):
     if "http 429" in msg:
         return "429"
-    if "server_is_overloaded" in msg or "server_overloaded" in msg:
+    if "overload" in msg:
         return "overload"
-    if "stream error" in msg or "connect/read error" in msg:
+    if "stream error" in msg or "connect/read error" in msg or "connect error" in msg:
         return "conn"
     if "http 5" in msg:
         return "5xx"

@@ -24,11 +24,12 @@ class DashboardTests(unittest.TestCase):
                 '2026-11-04 12:00:04 evt#1 SECRET_PRIVATE_CONTENT',
                 '2026-11-04 12:00:05 [11] attempt 1: upstream 401, passthrough',
                 '2026-11-04 12:00:06 [12] giving up after 3 attempts',
+                '2026-11-04 12:00:06 [15] retry delay 8s exceeds remaining budget; giving up after 1 attempts',
                 '2026-11-04 12:00:07 [13] abandoning retries after 1 attempts (client gone)',
                 '2026-11-03 12:00:00 [14] POST /responses (8B)',
             ]), encoding='utf8')
             result = dashboard.metrics(path, now=datetime(2026, 11, 4, 12, 10))
-            self.assertEqual(result['counts'], dict(requests=1, retries=1, started=1, exhausted=1, cancelled=1, http_errors=1))
+            self.assertEqual(result['counts'], dict(requests=1, retries=1, started=1, exhausted=2, cancelled=1, http_errors=1))
             self.assertNotIn('SECRET_PRIVATE_CONTENT', json.dumps(result))
             self.assertNotIn('successful', result['counts'])
             self.assertFalse(dashboard.metrics(Path(tmp) / 'missing')['available'])
