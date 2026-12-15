@@ -276,7 +276,7 @@ Download a release Skill bundle from [Releases](https://github.com/lvtaiyang/cod
 
 Installing the Skill makes instructions and runtime files available; it does not start a service or modify Codex configuration. Execution requires a local agent, Python 3.9+, and authorization to install. Other agents can help configure Codex; loading this Skill does not reroute their own model traffic. A cloud-only chat cannot install a service on your computer.
 
-Source: [SKILL.md](skills/codex-overload-fix/SKILL.md). Distribute the complete ZIP, not SKILL.md alone. Keep its installed location stable while the relay uses it; uninstall the relay before moving or deleting the Skill. Build with `python3 tools/make_skill_release.py v1.7.0 --out codex-overload-relay-skill-1.7.0.zip` (or `HEAD`). See the [official Skill documentation](https://developers.openai.com/codex/skills) for client-specific discovery rules.
+Source: [SKILL.md](skills/codex-overload-fix/SKILL.md). Distribute the complete ZIP, not SKILL.md alone. Keep its installed location stable while the relay uses it; uninstall the relay before moving or deleting the Skill. Build with `python3 tools/make_skill_release.py v1.7.1 --out codex-overload-relay-skill-1.7.1.zip` (or `HEAD`). See the [official Skill documentation](https://developers.openai.com/codex/skills) for client-specific discovery rules.
 
 <br>
 
@@ -530,6 +530,7 @@ These checks come from 2026-12-15 local observations:
 2. **Request size**: Multi-hundred-KB or multi-MB inputs (attached screenshots, long threads, many enabled plugins) take noticeably longer to upload on every retry and are rejected more often; start a fresh thread or trim unused plugins/context.
 3. **Concurrency**: The main thread plus sub-agents sending several `/responses` at once compounds rejections; pause parallel work first.
 4. **Retry wait tuning**: If upstream already holds each attempt for 10–20 s before returning an in-band overload, lowering `--retry-after-cap` / `-RetryAfterCap` (e.g. `2` or `3`) cuts dead wait between early retries while exponential backoff and real HTTP 429/5xx `Retry-After` headers remain active.
+5. **Global instruction overrides**: Check `config.toml` for `model_instructions_file`, `experimental_instructions_file`, or `developer_instructions`. Global overrides are attached to every turn (bloating payloads), and jailbreak / anti-refusal / unrestricted prompts can trigger stricter upstream safety checks or throttling risk; comment out unused overrides, restart Codex, and start a fresh thread.
 
 ## Contributors
 

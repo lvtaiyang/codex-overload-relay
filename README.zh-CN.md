@@ -276,7 +276,7 @@ python3 relay/relay.py --port 8787 --log relay.log --max-attempts 30 --backoff-b
 
 安装 Skill 只会提供指令和运行文件，不会自动启动服务或修改配置。执行需要本地 Agent、Python 3.9+ 和安装授权。其他 Agent 可以帮助配置 Codex，但加载此 Skill 不会改变其他 Agent 自身的模型请求路径；纯云端聊天无法在你的电脑上安装服务。
 
-源码入口：[SKILL.md](skills/codex-overload-fix/SKILL.md)。分发时请使用完整 ZIP，不要只复制 SKILL.md。中继依赖安装位置，移动或删除 Skill 前请先卸载中继。打包命令：`python3 tools/make_skill_release.py v1.7.0 --out codex-overload-relay-skill-1.7.0.zip`（也可用 `HEAD`）。客户端发现规则请参照[官方 Skill 文档](https://developers.openai.com/codex/skills)。
+源码入口：[SKILL.md](skills/codex-overload-fix/SKILL.md)。分发时请使用完整 ZIP，不要只复制 SKILL.md。中继依赖安装位置，移动或删除 Skill 前请先卸载中继。打包命令：`python3 tools/make_skill_release.py v1.7.1 --out codex-overload-relay-skill-1.7.1.zip`（也可用 `HEAD`）。客户端发现规则请参照[官方 Skill 文档](https://developers.openai.com/codex/skills)。
 
 <br>
 
@@ -522,7 +522,7 @@ enabled = false
 
 ---
 
-## 本地排障：仍然频繁 overload 时先查四项
+## 本地排障：仍然频繁 overload 时先查五项
 
 以下建议来自 2026-12-15 的本机实测：
 
@@ -530,6 +530,7 @@ enabled = false
 2. **单次请求体积**：带截图、长历史或开启大量插件导致请求达到数百 KB 乃至数 MB 时，每次重试都要重新上传，耗时明显增加且更容易被拒；建议开新会话、压缩图片并停用闲置插件。
 3. **并发**：主线程 + 子代理同时发出多个 `/responses` 会叠加拒绝概率；先关掉并行任务再试。
 4. **缩短无效死等**：如果服务端每次都要 10–20 秒才吐出流内过载，可将安装参数 `--retry-after-cap` / `-RetryAfterCap` 调小（如 `2` 或 `3` 秒），在保留指数退避与真实 HTTP 429/5xx `Retry-After` 响应头的前提下缩短早期重试等待。
+5. **排查全局强制提示词**：检查 `config.toml` 中是否配置了 `model_instructions_file`、`experimental_instructions_file` 或 `developer_instructions`。这类全局指令每轮都会随请求发送，不仅增大请求体积，如果包含越狱、反拒答或高危词，还容易触发更严格的上游风控/限流池甚至账号风险；不需要时建议注释停用，并重启 Codex 后新开会话。
 
 ## 贡献者
 
