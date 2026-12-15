@@ -35,7 +35,7 @@ usage: install-linux.sh [options]
 
   --port PORT             Local port for the relay (default 8787)
   --proxy URL             Upstream proxy, e.g. http://127.0.0.1:7890
-  --retry-after-cap SEC   Upper bound in seconds on upstream Retry-After (default 8; 0 disables)
+  --retry-after-cap SEC   Upper bound in seconds on in-band event retry-after hints (default 8; 0 disables; HTTP 429/5xx headers honored)
   --python-path PATH      Use this interpreter instead of the first python3 on PATH
   --state-dir DIR         Where the log lives
   --linger                Enable lingering so the relay survives logout

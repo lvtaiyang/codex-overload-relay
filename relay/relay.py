@@ -159,9 +159,10 @@ class ResponseHeaders(dict):
     sniffed_sse = False
 
 
-def retry_after(headers):
+def http_retry_after(headers):
+    """Retry-After carried by real HTTP response headers (429/5xx)."""
     normalized = {str(k).lower(): v for k, v in headers.items()}
-    delays = [getattr(headers, "event_retry_after", 0.0)]
+    delays = []
     for key, divisor in (("retry-after", 1), ("retry-after-ms", 1000)):
         value = normalized.get(key, "")
         try:
@@ -173,7 +174,11 @@ def retry_after(headers):
                 delay = 0
         if math.isfinite(delay):
             delays.append(max(0.0, min(delay, 86400.0)))
-    return max(delays)
+    return max(delays) if delays else 0.0
+
+
+def retry_after(headers):
+    return max(getattr(headers, "event_retry_after", 0.0), http_retry_after(headers))
 
 
 def event_details(payload):
@@ -620,10 +625,15 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_simple(status, resp_headers, prelude)
                 return
             last = (status, resp_headers, prelude)
-            raw_hint = retry_after(resp_headers)
+            event_hint = getattr(resp_headers, "event_retry_after", 0.0)
+            http_hint = http_retry_after(resp_headers)
+            raw_hint = max(event_hint, http_hint)
             cap = getattr(ARGS, "retry_after_cap", 8.0)
-            hint = min(raw_hint, cap) if (cap and cap > 0) else raw_hint
-            cap_note = f" (capped={cap:g}s)" if (cap and cap > 0 and raw_hint > cap) else ""
+            # Long in-band overload hints are unreliable and are capped, but a
+            # real HTTP 429/5xx Retry-After header is honored within the budget.
+            capped_event = min(event_hint, cap) if (cap and cap > 0) else event_hint
+            hint = max(capped_event, http_hint)
+            cap_note = f" (capped={hint:g}s)" if hint < raw_hint else ""
             log(f"[{cport}] attempt {attempt_no}: retryable ({resp}) retry_after={raw_hint:g}s{cap_note}")
             if attempt_no >= ARGS.max_attempts or time.monotonic() >= deadline:
                 log(f"[{cport}] giving up after {attempt_no} attempts")
@@ -834,7 +844,8 @@ def main():
     p.add_argument("--backoff-base", type=float, default=1.0)
     p.add_argument("--backoff-max", type=float, default=8.0)
     p.add_argument("--retry-after-cap", type=non_negative_seconds, default=8.0,
-                   help="Upper bound in seconds on an upstream Retry-After hint (0 disables the cap)")
+                   help="Upper bound in seconds on an in-band event retry-after hint "
+                        "(0 disables; HTTP 429/5xx Retry-After headers are honored)")
     p.add_argument("--commit-deadline", type=float, default=120.0,
                    help="max seconds to hold the stream head while deciding to retry")
     p.add_argument("--prelude-limit", type=int, default=1048576,

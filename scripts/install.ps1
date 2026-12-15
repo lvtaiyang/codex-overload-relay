@@ -17,8 +17,8 @@
     covers chatgpt.com.
 
 .PARAMETER RetryAfterCap
-    Upper bound in seconds on an upstream Retry-After hint. Default 8; pass 0 to
-    disable the cap and honor the full upstream hint.
+    Upper bound in seconds on an in-band overload event retry-after hint. Default 8;
+    pass 0 to disable the cap. Real HTTP 429/5xx Retry-After headers are still honored.
 
 .PARAMETER NoAutostart
     Generate the launchers but do not register the watchdog to start at login.

@@ -26,7 +26,7 @@ When upstream or proxy chains omit `Content-Type` on HTTP 200 SSE streams, or em
 
 - **Headerless SSE sniffing**: When an uncompressed HTTP 200 response omits `Content-Type`, the first chunk is sniffed for SSE framing so in-band `server_is_overloaded` errors are still intercepted and retried before output begins; non-SSE streams pass through untouched without forging `Content-Type`.
 - **HTTP 200 JSON overload detection**: Retries JSON overload payloads before output while strictly excluding normal model outputs, quota/billing errors, and auth failures, without truncating large chunked JSON bodies.
-- **`--retry-after-cap` / `-RetryAfterCap` (default `8` s; `0` disables the cap)**: Caps per-attempt wait delays so 300 s+ server hints do not stall a turn; supported across Windows, macOS, and Linux installers.
+- **`--retry-after-cap` / `-RetryAfterCap` (default `8` s; `0` disables the cap)**: Caps **in-band event** `retry-after` hints so 300 s+ server suggestions do not stall a turn; a real HTTP 429/5xx `Retry-After` header is still honored within the retry budget. Supported across Windows, macOS, and Linux installers.
 - **Aligned logging & stats**: Logs note `(capped=...)` when a long hint is capped; the local dashboard and `tools/analyze_log.py` count budget-exhausted retries and modern overload log entries accurately.
 
 > Note: These changes mitigate upstream overload interruptions and stalls; they cannot add server capacity. During heavy upstream throttling a turn may still wait tens of seconds across retries before streaming begins.
@@ -276,7 +276,7 @@ Download a release Skill bundle from [Releases](https://github.com/lvtaiyang/cod
 
 Installing the Skill makes instructions and runtime files available; it does not start a service or modify Codex configuration. Execution requires a local agent, Python 3.9+, and authorization to install. Other agents can help configure Codex; loading this Skill does not reroute their own model traffic. A cloud-only chat cannot install a service on your computer.
 
-Source: [SKILL.md](skills/codex-overload-fix/SKILL.md). Distribute the complete ZIP, not SKILL.md alone. Keep its installed location stable while the relay uses it; uninstall the relay before moving or deleting the Skill. Build with `python tools/make_skill_release.py v1.5.1 --out codex-overload-fix-skill-1.5.1.zip`. See the [official Skill documentation](https://developers.openai.com/codex/skills) for client-specific discovery rules.
+Source: [SKILL.md](skills/codex-overload-fix/SKILL.md). Distribute the complete ZIP, not SKILL.md alone. Keep its installed location stable while the relay uses it; uninstall the relay before moving or deleting the Skill. Build with `python3 tools/make_skill_release.py v1.6.1 --out codex-overload-relay-skill-1.6.1.zip` (or `HEAD`). See the [official Skill documentation](https://developers.openai.com/codex/skills) for client-specific discovery rules.
 
 <br>
 
@@ -521,6 +521,15 @@ Shedding load is the right mechanism — a server-side queue at this scale turns
 <br>
 
 ---
+
+## Troubleshooting: when overload is still frequent
+
+These checks come from 2026-12-15 local observations:
+
+1. **Service tier**: In some windows `service_tier = "priority"` (Fast) may be rejected more aggressively; try switching to `default` (Standard) in a fresh thread (thread-level settings override the global config). Note that during heavy account-wide throttling, both tiers can still experience high overload rates.
+2. **Request size**: Multi-hundred-KB or multi-MB inputs (attached screenshots, long threads, many enabled plugins) take noticeably longer to upload on every retry and are rejected more often; start a fresh thread or trim unused plugins/context.
+3. **Concurrency**: The main thread plus sub-agents sending several `/responses` at once compounds rejections; pause parallel work first.
+4. **Retry wait tuning**: If upstream already holds each attempt for 10–20 s before returning an in-band overload, lowering `--retry-after-cap` / `-RetryAfterCap` (e.g. `2` or `3`) cuts dead wait between early retries while exponential backoff and real HTTP 429/5xx `Retry-After` headers remain active.
 
 ## Contributors
 

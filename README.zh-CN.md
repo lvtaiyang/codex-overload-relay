@@ -26,7 +26,7 @@
 
 - **无 `Content-Type` 的 SSE 首块嗅探**：当 HTTP 200 未压缩响应缺少 `Content-Type` 时，按首块内容嗅探是否为 SSE，避免漏掉流内 `server_is_overloaded` 错误；非 SSE 响应原样透传，不伪造响应头。
 - **HTTP 200 JSON 过载识别**：识别 JSON 响应中的过载/满载报错并在输出前重试，同时严格排除正常模型输出、额度不足与鉴权错误，且不截断超大 chunked JSON。
-- **`--retry-after-cap` / `-RetryAfterCap`（默认 `8` 秒，传 `0` 关闭上限）**：限制单次重试等待上限，避免被 300 秒以上的上游退避建议拖死；三端安装脚本均已支持该参数。
+- **`--retry-after-cap` / `-RetryAfterCap`（默认 `8` 秒，传 `0` 关闭上限）**：限制**事件内嵌**的 `retry-after` 提示，避免被 300 秒以上的上游退避建议拖死；HTTP 429/5xx 响应头里的 `Retry-After` 仍按响应头在重试预算内等待。三端安装脚本均已支持该参数。
 - **日志与统计对齐**：日志在触发上限时标出 `(capped=...)`，面板与 `tools/analyze_log.py` 同步支持预算耗尽与最新过载日志格式。
 
 > 注：以上改进只缓解服务端偶发/高频 `server_is_overloaded` 引起的中断或卡死，无法消除上游本身的算力限流；单轮遇到连续满载时仍可能等待数十秒后接通。
@@ -276,7 +276,7 @@ python3 relay/relay.py --port 8787 --log relay.log --max-attempts 30 --backoff-b
 
 安装 Skill 只会提供指令和运行文件，不会自动启动服务或修改配置。执行需要本地 Agent、Python 3.9+ 和安装授权。其他 Agent 可以帮助配置 Codex，但加载此 Skill 不会改变其他 Agent 自身的模型请求路径；纯云端聊天无法在你的电脑上安装服务。
 
-源码入口：[SKILL.md](skills/codex-overload-fix/SKILL.md)。分发时请使用完整 ZIP，不要只复制 SKILL.md。中继依赖安装位置，移动或删除 Skill 前请先卸载中继。打包命令：`python tools/make_skill_release.py v1.5.1 --out codex-overload-fix-skill-1.5.1.zip`。客户端发现规则请参照[官方 Skill 文档](https://developers.openai.com/codex/skills)。
+源码入口：[SKILL.md](skills/codex-overload-fix/SKILL.md)。分发时请使用完整 ZIP，不要只复制 SKILL.md。中继依赖安装位置，移动或删除 Skill 前请先卸载中继。打包命令：`python3 tools/make_skill_release.py v1.6.1 --out codex-overload-relay-skill-1.6.1.zip`（也可用 `HEAD`）。客户端发现规则请参照[官方 Skill 文档](https://developers.openai.com/codex/skills)。
 
 <br>
 
@@ -521,6 +521,15 @@ enabled = false
 <br>
 
 ---
+
+## 本地排障：仍然频繁 overload 时先查四项
+
+以下建议来自 2026-12-15 的本机实测：
+
+1. **档位**：部分时段 `service_tier = "priority"`（界面 Fast）可能更容易被拒，可在新线程切换 `default`（Standard）对比测试（线程级设置会覆盖全局配置）；不过在账号整体高限流窗口下，两档都可能保持较高过载率。
+2. **单次请求体积**：带截图、长历史或开启大量插件导致请求达到数百 KB 乃至数 MB 时，每次重试都要重新上传，耗时明显增加且更容易被拒；建议开新会话、压缩图片并停用闲置插件。
+3. **并发**：主线程 + 子代理同时发出多个 `/responses` 会叠加拒绝概率；先关掉并行任务再试。
+4. **缩短无效死等**：如果服务端每次都要 10–20 秒才吐出流内过载，可将安装参数 `--retry-after-cap` / `-RetryAfterCap` 调小（如 `2` 或 `3` 秒），在保留指数退避与真实 HTTP 429/5xx `Retry-After` 响应头的前提下缩短早期重试等待。
 
 ## 贡献者
 

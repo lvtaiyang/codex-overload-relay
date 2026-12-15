@@ -195,6 +195,21 @@ class RelayTests(unittest.TestCase):
         self.assertEqual((status, body, MockUpstream.calls), (200, overload, 1))
         self.assertLess(time.monotonic() - started, 1)
 
+    def test_http_429_retry_after_header_is_not_capped(self):
+        ok = event({'type': 'response.output_text.delta', 'delta': 'test'})
+        MockUpstream.queued = [(429, 'application/json', b'{"error":"rate limited"}'),
+                               (200, 'text/event-stream', ok)]
+        MockUpstream.retry_delay = '1'
+        relay.ARGS.max_attempts = 2
+        relay.ARGS.total_budget = 5
+        relay.ARGS.backoff_base = 0
+        relay.ARGS.backoff_max = 0
+        relay.ARGS.retry_after_cap = 0.05
+        started = time.monotonic()
+        status, _, body = self.request()
+        self.assertEqual((status, body, MockUpstream.calls), (200, ok, 2))
+        self.assertGreaterEqual(time.monotonic() - started, 0.9)
+
     def test_embedded_retry_hint_outlives_budget_without_resend_or_header_changes(self):
         for kind in ('error', 'response.failed'):
             with self.subTest(kind=kind):
